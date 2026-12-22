@@ -1,0 +1,1087 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Offline STL Viewer — 3D Print</title>
+  <style>
+    :root {
+      --bg: #11161c;
+      --panel: #19212b;
+      --border: #2a3646;
+      --text: #e6edf3;
+      --muted: #8b9bb0;
+      --accent: #4ec4db;
+      --ok: #3fb950;
+      --warn: #d29922;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 13px;
+    }
+    .app {
+      display: grid;
+      grid-template-columns: 1fr 270px;
+      height: 100%;
+    }
+    .viewport {
+      position: relative;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 35%, #1c2633 0%, #0f141a 100%);
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: grab;
+    }
+    canvas:active { cursor: grabbing; }
+    .drop-hint {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+      text-align: center;
+      padding: 24px;
+      transition: opacity 0.2s ease;
+    }
+    .drop-hint.hidden { opacity: 0; }
+    .drop-card {
+      border: 2px dashed rgba(78, 196, 219, 0.45);
+      background: rgba(17, 22, 28, 0.72);
+      border-radius: 14px;
+      padding: 28px 36px;
+      max-width: 360px;
+    }
+    .drop-card h2 {
+      margin: 0 0 8px;
+      font-size: 18px;
+      font-weight: 600;
+    }
+    .drop-card p {
+      margin: 0;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+    .drag-over .drop-hint { opacity: 1; }
+    .drag-over .drop-card {
+      border-color: var(--accent);
+      background: rgba(25, 38, 52, 0.88);
+    }
+    .hud {
+      position: absolute;
+      left: 12px;
+      bottom: 12px;
+      color: var(--muted);
+      background: rgba(17, 22, 28, 0.7);
+      border: 1px solid rgba(42, 54, 70, 0.8);
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 11px;
+      pointer-events: none;
+      user-select: none;
+    }
+    .sidebar {
+      background: var(--panel);
+      border-left: 1px solid var(--border);
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      overflow-y: auto;
+    }
+    h1 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 650;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .badge {
+      font-size: 10px;
+      padding: 2px 6px;
+      border-radius: 999px;
+      background: rgba(78, 196, 219, 0.16);
+      color: var(--accent);
+      font-weight: 600;
+      letter-spacing: 0.03em;
+    }
+    .section {
+      border-top: 1px solid var(--border);
+      padding-top: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .label {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      font-weight: 600;
+    }
+    .file-btn, .btn {
+      background: #233040;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 7px 10px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      text-align: center;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    .file-btn:hover, .btn:hover {
+      background: #2c3c50;
+      border-color: #3f526a;
+    }
+    .file-btn.primary {
+      background: rgba(78, 196, 219, 0.16);
+      border-color: rgba(78, 196, 219, 0.45);
+      color: #a4e5f1;
+    }
+    .file-btn.primary:hover {
+      background: rgba(78, 196, 219, 0.25);
+    }
+    .btn-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+    .toggle {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      cursor: pointer;
+      user-select: none;
+      padding: 2px 0;
+    }
+    .toggle input {
+      accent-color: var(--accent);
+      width: 15px;
+      height: 15px;
+      cursor: pointer;
+    }
+    .swatches {
+      display: flex;
+      gap: 7px;
+      align-items: center;
+    }
+    .swatch {
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      border: 2px solid transparent;
+      cursor: pointer;
+    }
+    .swatch.active { border-color: #ffffff; }
+    .stats {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 5px 10px;
+      font-size: 12px;
+    }
+    .stats .k { color: var(--muted); }
+    .stats .v { text-align: right; font-variant-numeric: tabular-nums; }
+    .fit-ok { color: var(--ok); font-weight: 600; }
+    .fit-warn { color: var(--warn); font-weight: 600; }
+    .filename {
+      font-size: 12px;
+      color: var(--muted);
+      word-break: break-all;
+    }
+    .model-row {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+    .model-select {
+      flex: 1;
+      min-width: 0;
+      background: #233040;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 6px 8px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .model-select:hover, .model-select:focus {
+      border-color: var(--accent);
+      outline: none;
+    }
+    .icon-btn {
+      padding: 6px 9px;
+      line-height: 1;
+      flex-shrink: 0;
+    }
+    .meta-note {
+      font-size: 11px;
+      color: var(--muted);
+      line-height: 1.4;
+      word-break: break-word;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="viewport" id="viewport">
+      <canvas id="glcanvas"></canvas>
+      <div class="drop-hint" id="dropHint">
+        <div class="drop-card">
+          <h2>Drop an STL file here</h2>
+          <p>Supports binary &amp; ASCII <code>.stl</code> files.<br>100% offline — nothing is uploaded.</p>
+        </div>
+      </div>
+      <div class="hud">Left-drag: Orbit &nbsp;·&nbsp; Right-drag / Shift+drag: Pan &nbsp;·&nbsp; Scroll: Zoom</div>
+    </div>
+
+    <aside class="sidebar">
+      <h1>STL Viewer <span class="badge">OFFLINE</span></h1>
+
+      <button class="file-btn primary" id="openBtn" type="button">Open .STL File</button>
+      <input id="fileInput" type="file" accept=".stl,.STL" hidden />
+      <div class="filename" id="fileName">No file loaded</div>
+
+      <div class="section" id="workspaceSection">
+        <div class="label" id="workspaceLabel">Workspace Models</div>
+        <div class="model-row" id="modelRow" hidden>
+          <select class="model-select" id="modelSelect" title="Select a model (newest first)"></select>
+          <button class="btn icon-btn" id="refreshBtn" type="button" title="Refresh list &amp; detect latest changes">↻</button>
+        </div>
+        <button class="btn" id="scanFolderBtn" type="button" hidden>Scan Folder (Latest STL)</button>
+        <div class="meta-note" id="workspaceNote" hidden></div>
+      </div>
+
+      <div class="section">
+        <div class="label">Views</div>
+        <div class="btn-grid">
+          <button class="btn" data-view="iso">Iso</button>
+          <button class="btn" data-view="top">Top</button>
+          <button class="btn" data-view="front">Front</button>
+          <button class="btn" data-view="side">Side</button>
+          <button class="btn" data-view="bottom">Bottom</button>
+          <button class="btn" data-view="reset">Reset</button>
+        </div>
+      </div>
+
+      <div class="section">
+        <div class="label">Display</div>
+        <label class="toggle">
+          <span>A1 mini bed (180×180 mm)</span>
+          <input id="optBed" type="checkbox" checked />
+        </label>
+        <label class="toggle">
+          <span>Wireframe overlay</span>
+          <input id="optWire" type="checkbox" />
+        </label>
+        <label class="toggle">
+          <span>Center &amp; drop to bed</span>
+          <input id="optDrop" type="checkbox" checked />
+        </label>
+        <div class="swatches" style="margin-top:4px;">
+          <span class="label" style="margin-right:auto;">Color</span>
+          <div class="swatch active" data-color="#4ec4db" style="background:#4ec4db" title="Cyan"></div>
+          <div class="swatch" data-color="#e8edf2" style="background:#e8edf2" title="White"></div>
+          <div class="swatch" data-color="#f0a24b" style="background:#f0a24b" title="Orange"></div>
+          <div class="swatch" data-color="#7ee081" style="background:#7ee081" title="Green"></div>
+          <div class="swatch" data-color="#8b9bb0" style="background:#8b9bb0" title="Slate"></div>
+        </div>
+      </div>
+
+      <div class="section">
+        <div class="label">Model Info</div>
+        <div class="stats">
+          <div class="k">Size (X×Y×Z)</div><div class="v" id="stSize">—</div>
+          <div class="k">Triangles</div><div class="v" id="stTris">—</div>
+          <div class="k">Volume</div><div class="v" id="stVol">—</div>
+          <div class="k">PLA (solid)</div><div class="v" id="stMass">—</div>
+          <div class="k">A1 mini fit</div><div class="v" id="stFit">—</div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('glcanvas');
+  const viewport = document.getElementById('viewport');
+  const dropHint = document.getElementById('dropHint');
+  const gl = canvas.getContext('webgl', { antialias: true });
+  if (!gl) {
+    alert('WebGL is required for this viewer.');
+    return;
+  }
+
+  // --- Shaders ---
+  const vsSource = `
+    attribute vec3 aPos;
+    attribute vec3 aNorm;
+    uniform mat4 uMVP;
+    uniform mat4 uModel;
+    varying vec3 vNorm;
+    varying vec3 vWorldPos;
+    void main() {
+      vec4 wp = uModel * vec4(aPos, 1.0);
+      vWorldPos = wp.xyz;
+      vNorm = mat3(uModel) * aNorm;
+      gl_Position = uMVP * wp;
+    }
+  `;
+  const fsSource = `
+    precision mediump float;
+    uniform vec3 uColor;
+    uniform vec3 uEye;
+    uniform int uFlat;
+    varying vec3 vNorm;
+    varying vec3 vWorldPos;
+    void main() {
+      if (uFlat == 1) {
+        gl_FragColor = vec4(uColor, 1.0);
+        return;
+      }
+      vec3 N = normalize(vNorm);
+      if (!gl_FrontFacing) N = -N;
+      vec3 V = normalize(uEye - vWorldPos);
+      vec3 L1 = normalize(vec3(0.55, 0.45, 0.85));
+      vec3 L2 = normalize(vec3(-0.65, -0.35, 0.45));
+      float d1 = max(dot(N, L1), 0.0);
+      float d2 = max(dot(N, L2), 0.0);
+      vec3 H = normalize(L1 + V);
+      float spec = pow(max(dot(N, H), 0.0), 36.0) * 0.22;
+      float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0) * 0.14;
+      vec3 col = uColor * (0.28 + 0.56 * d1 + 0.22 * d2) + vec3(spec + rim * 0.5);
+      gl_FragColor = vec4(col, 1.0);
+    }
+  `;
+
+  function compile(type, src) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+      console.error(gl.getShaderInfoLog(s));
+    }
+    return s;
+  }
+  const prog = gl.createProgram();
+  gl.attachShader(prog, compile(gl.VERTEX_SHADER, vsSource));
+  gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, fsSource));
+  gl.linkProgram(prog);
+  gl.useProgram(prog);
+
+  const loc = {
+    aPos: gl.getAttribLocation(prog, 'aPos'),
+    aNorm: gl.getAttribLocation(prog, 'aNorm'),
+    uMVP: gl.getUniformLocation(prog, 'uMVP'),
+    uModel: gl.getUniformLocation(prog, 'uModel'),
+    uColor: gl.getUniformLocation(prog, 'uColor'),
+    uEye: gl.getUniformLocation(prog, 'uEye'),
+    uFlat: gl.getUniformLocation(prog, 'uFlat'),
+  };
+
+  // --- Matrix helpers (column-major) ---
+  function mat4Identity() {
+    return new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
+  }
+  function mat4Translate(x, y, z) {
+    const m = mat4Identity();
+    m[12] = x; m[13] = y; m[14] = z;
+    return m;
+  }
+  function mat4Mul(a, b) {
+    const o = new Float32Array(16);
+    for (let c = 0; c < 4; c++) {
+      for (let r = 0; r < 4; r++) {
+        o[c*4+r] = a[r]*b[c*4] + a[4+r]*b[c*4+1] + a[8+r]*b[c*4+2] + a[12+r]*b[c*4+3];
+      }
+    }
+    return o;
+  }
+  function mat4Perspective(fovRad, aspect, near, far) {
+    const f = 1 / Math.tan(fovRad / 2);
+    const nf = 1 / (near - far);
+    return new Float32Array([
+      f/aspect, 0, 0, 0,
+      0, f, 0, 0,
+      0, 0, (far+near)*nf, -1,
+      0, 0, 2*far*near*nf, 0
+    ]);
+  }
+  function sub(a, b) { return [a[0]-b[0], a[1]-b[1], a[2]-b[2]]; }
+  function cross(a, b) { return [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]]; }
+  function norm(v) {
+    const l = Math.hypot(v[0], v[1], v[2]) || 1;
+    return [v[0]/l, v[1]/l, v[2]/l];
+  }
+  function dot(a, b) { return a[0]*b[0] + a[1]*b[1] + a[2]*b[2]; }
+  function mat4LookAt(eye, target, up) {
+    const z = norm(sub(eye, target));
+    const x = norm(cross(up, z));
+    const y = cross(z, x);
+    return new Float32Array([
+      x[0], y[0], z[0], 0,
+      x[1], y[1], z[1], 0,
+      x[2], y[2], z[2], 0,
+      -dot(x, eye), -dot(y, eye), -dot(z, eye), 1
+    ]);
+  }
+
+  // --- Build A1 mini 180x180mm grid ---
+  function createBedBuffers() {
+    const minor = [];
+    const major = [];
+    const half = 90;
+    for (let i = -half; i <= half; i += 10) {
+      const target = (i % 50 === 0 || i === -half || i === half) ? major : minor;
+      target.push(i, -half, 0,  i, half, 0);
+      target.push(-half, i, 0,  half, i, 0);
+    }
+    const make = (arr) => {
+      const b = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, b);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.STATIC_DRAW);
+      return { buf: b, count: arr.length / 3 };
+    };
+    return {
+      minor: make(minor),
+      major: make(major),
+      axisX: make([-half, 0, 0.08, half, 0, 0.08]),
+      axisY: make([0, -half, 0.08, 0, half, 0.08]),
+    };
+  }
+  const bed = createBedBuffers();
+
+  // --- State ---
+  let mesh = null;
+  let cam = { theta: Math.PI * 0.25, phi: Math.PI * 0.34, dist: 240, target: [0, 0, 20] };
+  let modelColor = [78/255, 196/255, 219/255];
+  const optBed = document.getElementById('optBed');
+  const optWire = document.getElementById('optWire');
+  const optDrop = document.getElementById('optDrop');
+
+  function hexToRgb(hex) {
+    const v = parseInt(hex.slice(1), 16);
+    return [((v >> 16) & 255)/255, ((v >> 8) & 255)/255, (v & 255)/255];
+  }
+
+  // --- STL Parser (binary & ASCII) ---
+  function parseSTL(buffer) {
+    const view = new DataView(buffer);
+    let isBinary = false;
+    if (buffer.byteLength >= 84) {
+      const triCount = view.getUint32(80, true);
+      if (84 + triCount * 50 === buffer.byteLength) {
+        isBinary = true;
+      }
+    }
+
+    let positions, normals, triCount;
+    if (isBinary) {
+      triCount = view.getUint32(80, true);
+      positions = new Float32Array(triCount * 9);
+      normals = new Float32Array(triCount * 9);
+      let off = 84;
+      for (let i = 0; i < triCount; i++) {
+        off += 12; // skip stored normal and compute exact geometric normal
+        const ax = view.getFloat32(off, true); off += 4;
+        const ay = view.getFloat32(off, true); off += 4;
+        const az = view.getFloat32(off, true); off += 4;
+        const bx = view.getFloat32(off, true); off += 4;
+        const by = view.getFloat32(off, true); off += 4;
+        const bz = view.getFloat32(off, true); off += 4;
+        const cx = view.getFloat32(off, true); off += 4;
+        const cy = view.getFloat32(off, true); off += 4;
+        const cz = view.getFloat32(off, true); off += 4;
+        off += 2;
+        const j = i * 9;
+        positions[j]=ax; positions[j+1]=ay; positions[j+2]=az;
+        positions[j+3]=bx; positions[j+4]=by; positions[j+5]=bz;
+        positions[j+6]=cx; positions[j+7]=cy; positions[j+8]=cz;
+        const n = norm(cross([bx-ax, by-ay, bz-az], [cx-ax, cy-ay, cz-az]));
+        for (let k = 0; k < 3; k++) {
+          normals[j+k*3]=n[0]; normals[j+k*3+1]=n[1]; normals[j+k*3+2]=n[2];
+        }
+      }
+    } else {
+      const text = new TextDecoder().decode(buffer);
+      const re = /vertex\s+([+\-0-9.eE]+)\s+([+\-0-9.eE]+)\s+([+\-0-9.eE]+)/g;
+      const verts = [];
+      let m;
+      while ((m = re.exec(text)) !== null) {
+        verts.push(parseFloat(m[1]), parseFloat(m[2]), parseFloat(m[3]));
+      }
+      triCount = Math.floor(verts.length / 9);
+      positions = new Float32Array(verts.slice(0, triCount * 9));
+      normals = new Float32Array(triCount * 9);
+      for (let i = 0; i < triCount; i++) {
+        const j = i * 9;
+        const ax=positions[j], ay=positions[j+1], az=positions[j+2];
+        const bx=positions[j+3], by=positions[j+4], bz=positions[j+5];
+        const cx=positions[j+6], cy=positions[j+7], cz=positions[j+8];
+        const n = norm(cross([bx-ax, by-ay, bz-az], [cx-ax, cy-ay, cz-az]));
+        for (let k = 0; k < 3; k++) {
+          normals[j+k*3]=n[0]; normals[j+k*3+1]=n[1]; normals[j+k*3+2]=n[2];
+        }
+      }
+    }
+
+    // Wireframe line segments
+    const wire = new Float32Array(triCount * 18);
+    let min = [Infinity, Infinity, Infinity];
+    let max = [-Infinity, -Infinity, -Infinity];
+    let vol = 0;
+    for (let i = 0; i < triCount; i++) {
+      const j = i * 9, w = i * 18;
+      const ax=positions[j], ay=positions[j+1], az=positions[j+2];
+      const bx=positions[j+3], by=positions[j+4], bz=positions[j+5];
+      const cx=positions[j+6], cy=positions[j+7], cz=positions[j+8];
+      vol += (ax*(by*cz - bz*cy) - ay*(bx*cz - bz*cx) + az*(bx*cy - by*cx)) / 6;
+      for (const [x,y,z] of [[ax,ay,az],[bx,by,bz],[cx,cy,cz]]) {
+        if (x<min[0]) min[0]=x; if (y<min[1]) min[1]=y; if (z<min[2]) min[2]=z;
+        if (x>max[0]) max[0]=x; if (y>max[1]) max[1]=y; if (z>max[2]) max[2]=z;
+      }
+      wire[w]=ax; wire[w+1]=ay; wire[w+2]=az; wire[w+3]=bx; wire[w+4]=by; wire[w+5]=bz;
+      wire[w+6]=bx; wire[w+7]=by; wire[w+8]=bz; wire[w+9]=cx; wire[w+10]=cy; wire[w+11]=cz;
+      wire[w+12]=cx; wire[w+13]=cy; wire[w+14]=cz; wire[w+15]=ax; wire[w+16]=ay; wire[w+17]=az;
+    }
+
+    return { positions, normals, wire, triCount, min, max, volCm3: Math.abs(vol) / 1000 };
+  }
+
+  function loadSTLBuffer(buffer, name) {
+    const parsed = parseSTL(buffer);
+    if (mesh) {
+      gl.deleteBuffer(mesh.posBuf);
+      gl.deleteBuffer(mesh.normBuf);
+      gl.deleteBuffer(mesh.wireBuf);
+    }
+    const posBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, parsed.positions, gl.STATIC_DRAW);
+
+    const normBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, normBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, parsed.normals, gl.STATIC_DRAW);
+
+    const wireBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, wireBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, parsed.wire, gl.STATIC_DRAW);
+
+    const size = [
+      parsed.max[0] - parsed.min[0],
+      parsed.max[1] - parsed.min[1],
+      parsed.max[2] - parsed.min[2]
+    ];
+    mesh = { ...parsed, posBuf, normBuf, wireBuf, size };
+
+    document.getElementById('fileName').textContent = name;
+    document.getElementById('stSize').textContent =
+      `${size[0].toFixed(1)} × ${size[1].toFixed(1)} × ${size[2].toFixed(1)} mm`;
+    document.getElementById('stTris').textContent = parsed.triCount.toLocaleString();
+    document.getElementById('stVol').textContent = `${parsed.volCm3.toFixed(2)} cm³`;
+    document.getElementById('stMass').textContent = `${(parsed.volCm3 * 1.24).toFixed(1)} g`;
+    const fits = size[0] <= 180 && size[1] <= 180 && size[2] <= 180;
+    const fitEl = document.getElementById('stFit');
+    fitEl.textContent = fits ? '✓ Fits' : '⚠ Too large';
+    fitEl.className = 'v ' + (fits ? 'fit-ok' : 'fit-warn');
+
+    dropHint.classList.add('hidden');
+    setView('iso');
+  }
+
+  function getModelOffset() {
+    if (!mesh || !optDrop.checked) return [0, 0, 0];
+    const cx = (mesh.min[0] + mesh.max[0]) * 0.5;
+    const cy = (mesh.min[1] + mesh.max[1]) * 0.5;
+    return [-cx, -cy, -mesh.min[2]];
+  }
+
+  function setView(name) {
+    const ext = mesh ? Math.max(...mesh.size, 40) : 140;
+    const cz = mesh ? (optDrop.checked ? mesh.size[2] * 0.45 : (mesh.min[2] + mesh.max[2]) * 0.5) : 18;
+    const cx = mesh && !optDrop.checked ? (mesh.min[0] + mesh.max[0]) * 0.5 : 0;
+    const cy = mesh && !optDrop.checked ? (mesh.min[1] + mesh.max[1]) * 0.5 : 0;
+    cam.target = [cx, cy, cz];
+    cam.dist = ext * 1.9;
+    if (name === 'iso' || name === 'reset') { cam.theta = Math.PI * 0.25; cam.phi = Math.PI * 0.34; }
+    else if (name === 'top') { cam.theta = 0; cam.phi = 0.02; }
+    else if (name === 'bottom') { cam.theta = 0; cam.phi = Math.PI - 0.02; }
+    else if (name === 'front') { cam.theta = Math.PI * 0.5; cam.phi = Math.PI * 0.5; }
+    else if (name === 'side') { cam.theta = 0; cam.phi = Math.PI * 0.5; }
+    draw();
+  }
+
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.floor(viewport.clientWidth * dpr);
+    const h = Math.floor(viewport.clientHeight * dpr);
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+      gl.viewport(0, 0, w, h);
+    }
+  }
+
+  function drawLineBuf(bufObj, color, mvp) {
+    gl.uniform1i(loc.uFlat, 1);
+    gl.uniform3fv(loc.uColor, color);
+    gl.uniformMatrix4fv(loc.uModel, false, mat4Identity());
+    gl.uniformMatrix4fv(loc.uMVP, false, mvp);
+    gl.bindBuffer(gl.ARRAY_BUFFER, bufObj.buf);
+    gl.enableVertexAttribArray(loc.aPos);
+    gl.vertexAttribPointer(loc.aPos, 3, gl.FLOAT, false, 0, 0);
+    gl.disableVertexAttribArray(loc.aNorm);
+    gl.drawArrays(gl.LINES, 0, bufObj.count);
+  }
+
+  function draw() {
+    resize();
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST);
+
+    const aspect = canvas.width / Math.max(canvas.height, 1);
+    const proj = mat4Perspective(42 * Math.PI / 180, aspect, 1, 4000);
+    const sp = Math.sin(cam.phi), cp = Math.cos(cam.phi);
+    const eye = [
+      cam.target[0] + cam.dist * sp * Math.cos(cam.theta),
+      cam.target[1] + cam.dist * sp * Math.sin(cam.theta),
+      cam.target[2] + cam.dist * cp
+    ];
+    const view = mat4LookAt(eye, cam.target, [0, 0, 1]);
+    const vp = mat4Mul(proj, view);
+
+    if (optBed.checked) {
+      drawLineBuf(bed.minor, [0.16, 0.21, 0.28], vp);
+      drawLineBuf(bed.major, [0.27, 0.35, 0.45], vp);
+      drawLineBuf(bed.axisX, [0.85, 0.32, 0.32], vp);
+      drawLineBuf(bed.axisY, [0.32, 0.78, 0.42], vp);
+    }
+
+    if (mesh) {
+      const [ox, oy, oz] = getModelOffset();
+      const model = mat4Translate(ox, oy, oz);
+      gl.uniformMatrix4fv(loc.uModel, false, model);
+      gl.uniformMatrix4fv(loc.uMVP, false, vp);
+      gl.uniform3fv(loc.uEye, eye);
+      gl.uniform3fv(loc.uColor, modelColor);
+      gl.uniform1i(loc.uFlat, 0);
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, mesh.posBuf);
+      gl.enableVertexAttribArray(loc.aPos);
+      gl.vertexAttribPointer(loc.aPos, 3, gl.FLOAT, false, 0, 0);
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, mesh.normBuf);
+      gl.enableVertexAttribArray(loc.aNorm);
+      gl.vertexAttribPointer(loc.aNorm, 3, gl.FLOAT, false, 0, 0);
+
+      gl.enable(gl.POLYGON_OFFSET_FILL);
+      gl.polygonOffset(1.0, 1.0);
+      gl.drawArrays(gl.TRIANGLES, 0, mesh.triCount * 3);
+      gl.disable(gl.POLYGON_OFFSET_FILL);
+
+      if (optWire.checked) {
+        gl.uniform1i(loc.uFlat, 1);
+        gl.uniform3fv(loc.uColor, [0.06, 0.14, 0.18]);
+        gl.bindBuffer(gl.ARRAY_BUFFER, mesh.wireBuf);
+        gl.vertexAttribPointer(loc.aPos, 3, gl.FLOAT, false, 0, 0);
+        gl.disableVertexAttribArray(loc.aNorm);
+        gl.drawArrays(gl.LINES, 0, mesh.triCount * 6);
+      }
+    }
+  }
+
+  // --- Mouse / Wheel Controls ---
+  let dragMode = null, lastX = 0, lastY = 0;
+  canvas.addEventListener('contextmenu', e => e.preventDefault());
+  canvas.addEventListener('mousedown', e => {
+    dragMode = (e.button === 2 || e.shiftKey) ? 'pan' : 'orbit';
+    lastX = e.clientX; lastY = e.clientY;
+  });
+  window.addEventListener('mouseup', () => { dragMode = null; });
+  window.addEventListener('mousemove', e => {
+    if (!dragMode) return;
+    const dx = e.clientX - lastX;
+    const dy = e.clientY - lastY;
+    lastX = e.clientX; lastY = e.clientY;
+    if (dragMode === 'orbit') {
+      cam.theta -= dx * 0.008;
+      cam.phi = Math.max(0.02, Math.min(Math.PI - 0.02, cam.phi - dy * 0.008));
+    } else {
+      const s = cam.dist * 0.0014;
+      const right = [-Math.sin(cam.theta), Math.cos(cam.theta), 0];
+      const up = [
+        -Math.cos(cam.theta) * Math.cos(cam.phi),
+        -Math.sin(cam.theta) * Math.cos(cam.phi),
+        Math.sin(cam.phi)
+      ];
+      cam.target[0] += (-dx * right[0] + dy * up[0]) * s;
+      cam.target[1] += (-dx * right[1] + dy * up[1]) * s;
+      cam.target[2] += (-dx * right[2] + dy * up[2]) * s;
+    }
+    draw();
+  });
+  canvas.addEventListener('wheel', e => {
+    e.preventDefault();
+    cam.dist = Math.max(20, Math.min(2000, cam.dist * Math.exp(e.deltaY * 0.0012)));
+    draw();
+  }, { passive: false });
+
+  // --- File Input, Workspace Detection & Drag/Drop ---
+  const SKIP_DIRS = new Set(['.venv', '.agents', '.git', '__pycache__', 'node_modules']);
+  const modelRow = document.getElementById('modelRow');
+  const modelSelect = document.getElementById('modelSelect');
+  const refreshBtn = document.getElementById('refreshBtn');
+  const scanFolderBtn = document.getElementById('scanFolderBtn');
+  const workspaceLabel = document.getElementById('workspaceLabel');
+  const workspaceNote = document.getElementById('workspaceNote');
+
+  let workspaceMode = 'none'; // 'server' | 'dirhandle' | 'none'
+  let serverModels = [];
+  let dirModels = [];
+  let lastFileHandle = null;
+  let lastDirHandle = null;
+
+  // Lightweight IndexedDB store for FileSystem handles (best effort)
+  const IDB_NAME = 'stl-viewer-3d-print';
+  const IDB_STORE = 'handles';
+  function openHandleDB() {
+    return new Promise((resolve, reject) => {
+      if (!window.indexedDB) { reject(new Error('No IndexedDB')); return; }
+      const req = indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = () => req.result.createObjectStore(IDB_STORE);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+  async function saveHandle(key, handle) {
+    try {
+      const db = await openHandleDB();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(IDB_STORE, 'readwrite');
+        tx.objectStore(IDB_STORE).put(handle, key);
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+      });
+    } catch (_) { /* ignore on restricted origins */ }
+  }
+  async function loadHandle(key) {
+    try {
+      const db = await openHandleDB();
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction(IDB_STORE, 'readonly');
+        const req = tx.objectStore(IDB_STORE).get(key);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => reject(req.error);
+      });
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function formatAge(mtimeMs) {
+    if (!mtimeMs) return '';
+    const diffSec = Math.max(0, Math.floor((Date.now() - mtimeMs) / 1000));
+    if (diffSec < 60) return 'just now';
+    const m = Math.floor(diffSec / 60);
+    if (m < 60) return `${m}m ago`;
+    const h = Math.floor(m / 60);
+    if (h < 48) return `${h}h ago`;
+    const d = Math.floor(h / 24);
+    if (d < 30) return `${d}d ago`;
+    return new Date(mtimeMs).toLocaleDateString();
+  }
+
+  function setNote(text) {
+    workspaceNote.textContent = text || '';
+    workspaceNote.hidden = !text;
+  }
+
+  function populateModelSelect(models, selectedPath) {
+    modelSelect.innerHTML = '';
+    const active = models.filter(m => !m.is_backup);
+    const backups = models.filter(m => m.is_backup);
+
+    const addOption = (parent, m) => {
+      const opt = document.createElement('option');
+      opt.value = m.path;
+      const age = formatAge(m.mtime);
+      opt.textContent = age ? `${m.name} · ${age}` : m.name;
+      opt.title = `${m.path}${m.mtime ? ' — ' + new Date(m.mtime).toLocaleString() : ''}`;
+      if (m.path === selectedPath) opt.selected = true;
+      parent.appendChild(opt);
+    };
+
+    if (active.length) {
+      active.forEach(m => addOption(modelSelect, m));
+    }
+    if (backups.length) {
+      const grp = document.createElement('optgroup');
+      grp.label = 'Backups (saved_*)';
+      backups.forEach(m => addOption(grp, m));
+      modelSelect.appendChild(grp);
+    }
+    modelRow.hidden = models.length === 0;
+  }
+
+  function handleFile(file, displayName) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => loadSTLBuffer(reader.result, displayName || file.name);
+    reader.readAsArrayBuffer(file);
+  }
+
+  async function loadServerModel(model) {
+    if (!model) return;
+    try {
+      const res = await fetch(`/api/stl?path=${encodeURIComponent(model.path)}`, { cache: 'no-store' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const buf = await res.arrayBuffer();
+      loadSTLBuffer(buf, model.path);
+      const folderText = model.folder ? model.folder : 'root';
+      const when = model.mtime ? ` · updated ${formatAge(model.mtime)}` : '';
+      setNote(`${folderText}${when}`);
+    } catch (err) {
+      document.getElementById('fileName').textContent = `Failed to load ${model.name}`;
+      setNote(String(err));
+    }
+  }
+
+  async function refreshServerModels(autoLoadMode) {
+    // autoLoadMode: 'initial' | 'latest' | 'preserve'
+    const res = await fetch('/api/models', { cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    serverModels = data.models || [];
+    workspaceMode = 'server';
+    workspaceLabel.textContent = data.rootName ? `${data.rootName} Models` : 'Workspace Models';
+    scanFolderBtn.hidden = true;
+
+    if (serverModels.length === 0) {
+      modelRow.hidden = true;
+      setNote('No .stl files found in workspace.');
+      return;
+    }
+
+    let target = serverModels[0];
+    if (autoLoadMode === 'initial') {
+      const qFile = new URLSearchParams(location.search).get('file');
+      if (qFile) {
+        const match = serverModels.find(m => m.path === qFile);
+        if (match) target = match;
+      }
+    } else if (autoLoadMode === 'preserve') {
+      const cur = modelSelect.value;
+      const match = serverModels.find(m => m.path === cur);
+      if (match) target = match;
+    }
+
+    populateModelSelect(serverModels, target.path);
+    if (autoLoadMode !== 'preserve') {
+      await loadServerModel(target);
+    } else {
+      const folderText = target.folder ? target.folder : 'root';
+      const when = target.mtime ? ` · updated ${formatAge(target.mtime)}` : '';
+      setNote(`${folderText}${when} (newest: ${serverModels[0].name})`);
+    }
+  }
+
+  async function walkDirForStl(dirHandle, prefix = '', out = []) {
+    for await (const [name, handle] of dirHandle.entries()) {
+      if (handle.kind === 'directory') {
+        if (SKIP_DIRS.has(name) || name.startsWith('.')) continue;
+        await walkDirForStl(handle, prefix ? `${prefix}/${name}` : name, out);
+      } else if (handle.kind === 'file' && name.toLowerCase().endsWith('.stl')) {
+        try {
+          const file = await handle.getFile();
+          const relPath = prefix ? `${prefix}/${name}` : name;
+          const parts = relPath.split('/').slice(0, -1);
+          const isBackup = parts.some(p => p.toLowerCase().startsWith('saved_'));
+          out.push({
+            path: relPath,
+            name,
+            folder: prefix,
+            mtime: file.lastModified || 0,
+            size: file.size || 0,
+            is_backup: isBackup,
+            handle,
+          });
+        } catch (_) { /* skip unreadable file */ }
+      }
+    }
+    return out;
+  }
+
+  async function loadDirModel(model) {
+    if (!model) return;
+    const file = await model.handle.getFile();
+    handleFile(file, model.path);
+    const folderText = model.folder ? model.folder : 'root';
+    const when = model.mtime ? ` · updated ${formatAge(model.mtime)}` : '';
+    setNote(`${folderText}${when}`);
+  }
+
+  async function scanDirectoryHandle(dirHandle, autoLoadLatest = true) {
+    const found = await walkDirForStl(dirHandle);
+    found.sort((a, b) => (a.is_backup - b.is_backup) || (b.mtime - a.mtime) || a.path.localeCompare(b.path));
+    dirModels = found;
+    workspaceMode = 'dirhandle';
+    workspaceLabel.textContent = `${dirHandle.name} Models`;
+    if (found.length === 0) {
+      modelRow.hidden = true;
+      setNote('No .stl files found in selected folder.');
+      return;
+    }
+    const target = found[0];
+    populateModelSelect(found, target.path);
+    if (autoLoadLatest) {
+      await loadDirModel(target);
+    }
+  }
+
+  modelSelect.addEventListener('change', async () => {
+    const val = modelSelect.value;
+    if (workspaceMode === 'server') {
+      const m = serverModels.find(x => x.path === val);
+      if (m) await loadServerModel(m);
+    } else if (workspaceMode === 'dirhandle') {
+      const m = dirModels.find(x => x.path === val);
+      if (m) await loadDirModel(m);
+    }
+  });
+
+  refreshBtn.addEventListener('click', async () => {
+    try {
+      if (workspaceMode === 'server') {
+        await refreshServerModels('latest');
+      } else if (workspaceMode === 'dirhandle' && lastDirHandle) {
+        const perm = await lastDirHandle.queryPermission({ mode: 'read' });
+        if (perm !== 'granted') {
+          const req = await lastDirHandle.requestPermission({ mode: 'read' });
+          if (req !== 'granted') return;
+        }
+        await scanDirectoryHandle(lastDirHandle, true);
+      }
+    } catch (err) {
+      setNote(`Refresh failed: ${err.message || err}`);
+    }
+  });
+
+  scanFolderBtn.addEventListener('click', async () => {
+    if (!window.showDirectoryPicker) return;
+    const opts = { id: 'stl-viewer-3d-print-dir', startIn: lastDirHandle || 'documents' };
+    try {
+      const dirHandle = await window.showDirectoryPicker(opts);
+      lastDirHandle = dirHandle;
+      await saveHandle('lastDir', dirHandle);
+      await scanDirectoryHandle(dirHandle, true);
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+      if (opts.startIn !== 'documents') {
+        try {
+          const dirHandle = await window.showDirectoryPicker({ id: 'stl-viewer-3d-print-dir', startIn: 'documents' });
+          lastDirHandle = dirHandle;
+          await saveHandle('lastDir', dirHandle);
+          await scanDirectoryHandle(dirHandle, true);
+        } catch (err2) {
+          if (err2 && err2.name === 'AbortError') return;
+          setNote(`Could not scan folder: ${err2.message || err2}`);
+        }
+      } else {
+        setNote(`Could not scan folder: ${err.message || err}`);
+      }
+    }
+  });
+
+  const fileInput = document.getElementById('fileInput');
+  fileInput.addEventListener('change', e => handleFile(e.target.files[0]));
+  document.getElementById('openBtn').addEventListener('click', async () => {
+    if (window.showOpenFilePicker) {
+      const startCandidates = [];
+      if (lastFileHandle) startCandidates.push(lastFileHandle);
+      if (lastDirHandle && lastDirHandle !== lastFileHandle) startCandidates.push(lastDirHandle);
+      startCandidates.push('documents');
+      const uniqueStarts = [...new Set(startCandidates)];
+
+      for (const startIn of uniqueStarts) {
+        try {
+          const [handle] = await window.showOpenFilePicker({
+            id: 'stl-viewer-3d-print',
+            startIn,
+            multiple: false,
+            types: [{ description: 'STL 3D Model', accept: { 'model/stl': ['.stl'] } }]
+          });
+          lastFileHandle = handle;
+          await saveHandle('lastFile', handle);
+          handleFile(await handle.getFile());
+          return;
+        } catch (err) {
+          if (err && err.name === 'AbortError') return;
+          // Retry with the next startIn candidate (e.g. if a stored handle is stale)
+        }
+      }
+    }
+    fileInput.click();
+  });
+
+  // Restore saved picker handles & initialize workspace auto-load
+  (async () => {
+    lastFileHandle = await loadHandle('lastFile');
+    lastDirHandle = await loadHandle('lastDir');
+
+    if (location.protocol === 'http:' || location.protocol === 'https:') {
+      try {
+        await refreshServerModels('initial');
+        return;
+      } catch (_) {
+        // Not served by open_stl_viewer.py — fall back cleanly
+      }
+    }
+
+    if (window.showDirectoryPicker) {
+      scanFolderBtn.hidden = false;
+      setNote('Pick 3d_print once to scan & open the newest STL, or run open_stl_viewer.bat for instant auto-load.');
+    } else {
+      setNote('Tip: launch open_stl_viewer.bat to auto-load the newest STL inside 3d_print.');
+    }
+  })();
+  ['dragenter', 'dragover'].forEach(ev =>
+    viewport.addEventListener(ev, e => { e.preventDefault(); viewport.classList.add('drag-over'); })
+  );
+  ['dragleave', 'drop'].forEach(ev =>
+    viewport.addEventListener(ev, e => { e.preventDefault(); viewport.classList.remove('drag-over'); })
+  );
+  viewport.addEventListener('drop', e => handleFile(e.dataTransfer.files[0]));
+
+  // --- UI Controls ---
+  document.querySelectorAll('[data-view]').forEach(b =>
+    b.addEventListener('click', () => setView(b.dataset.view))
+  );
+  [optBed, optWire, optDrop].forEach(el => el.addEventListener('change', draw));
+  document.querySelectorAll('.swatch').forEach(sw => {
+    sw.addEventListener('click', () => {
+      document.querySelectorAll('.swatch').forEach(x => x.classList.remove('active'));
+      sw.classList.add('active');
+      modelColor = hexToRgb(sw.dataset.color);
+      draw();
+    });
+  });
+
+  window.addEventListener('resize', draw);
+  draw();
+})();
+</script>
+</body>
+</html>
